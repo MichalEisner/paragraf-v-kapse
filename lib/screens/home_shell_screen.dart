@@ -31,7 +31,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             onNavigateToCalculator: () => widget.appState.setTabIndex(2),
             onNavigateToExplanations: () => widget.appState.setTabIndex(1),
           ),
-          const ExplanationsScreen(),
+          ExplanationsScreen(appState: widget.appState),
           CalculatorScreen(appState: widget.appState),
         ];
 

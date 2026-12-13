@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/contract_model.dart';
 import '../models/feedback_ticket_model.dart';
+import '../models/law_explanation_model.dart';
 import '../models/notification_settings_model.dart';
+import '../models/tax_parameters_model.dart';
 import '../models/work_shift_model.dart';
 
 class LocalStorageService {
@@ -11,7 +13,13 @@ class LocalStorageService {
   static const String _shiftsKey = 'paragraf_shifts';
   static const String _themeModeKey = 'paragraf_theme_mode';
   static const String _notificationSettingsKey = 'paragraf_notifications';
+  static const String _notificationPermissionAskedKey = 'paragraf_notification_permission_asked';
   static const String _feedbackTicketsKey = 'paragraf_feedback_tickets';
+  static const String _lawExplanationsKey = 'paragraf_law_explanations_cache';
+  static const String _lawExplanationsVersionKey = 'paragraf_law_explanations_version';
+  static const String _taxParametersKey = 'paragraf_tax_parameters_cache';
+  static const String _taxParametersVersionKey = 'paragraf_tax_parameters_version';
+  static const String _lastSyncAtKey = 'paragraf_last_sync_at';
 
   Future<ThemeMode> loadThemeMode() async {
     try {
@@ -49,6 +57,22 @@ class LocalStorageService {
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_notificationSettingsKey, jsonEncode(settings.toJson()));
+    } catch (_) {}
+  }
+
+  Future<bool> loadNotificationPermissionRequested() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_notificationPermissionAskedKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> saveNotificationPermissionRequested(bool requested) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_notificationPermissionAskedKey, requested);
     } catch (_) {}
   }
 
@@ -115,6 +139,91 @@ class LocalStorageService {
       final prefs = await SharedPreferences.getInstance();
       final jsonStr = jsonEncode(tickets.map((t) => t.toJson()).toList());
       await prefs.setString(_feedbackTicketsKey, jsonStr);
+    } catch (_) {}
+  }
+
+  Future<List<LawExplanation>?> loadCachedLawExplanations() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonStr = prefs.getString(_lawExplanationsKey);
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        final List<dynamic> list = jsonDecode(jsonStr) as List<dynamic>;
+        return list
+            .map((item) => LawExplanation.fromJson(Map<String, dynamic>.from(item as Map)))
+            .toList();
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveCachedLawExplanations(
+    List<LawExplanation> items, {
+    required int version,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonStr = jsonEncode(items.map((e) => e.toJson()).toList());
+      await prefs.setString(_lawExplanationsKey, jsonStr);
+      await prefs.setInt(_lawExplanationsVersionKey, version);
+    } catch (_) {}
+  }
+
+  Future<int> loadLawExplanationsVersion() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getInt(_lawExplanationsVersionKey) ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<TaxParameters?> loadCachedTaxParameters() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final jsonStr = prefs.getString(_taxParametersKey);
+      if (jsonStr != null && jsonStr.isNotEmpty) {
+        final map = jsonDecode(jsonStr) as Map<String, dynamic>;
+        return TaxParameters.fromJson(map);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveCachedTaxParameters(
+    TaxParameters params, {
+    required int version,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_taxParametersKey, jsonEncode(params.toJson()));
+      await prefs.setInt(_taxParametersVersionKey, version);
+    } catch (_) {}
+  }
+
+  Future<int> loadTaxParametersVersion() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getInt(_taxParametersVersionKey) ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  Future<DateTime?> loadLastSyncAt() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final str = prefs.getString(_lastSyncAtKey);
+      if (str != null && str.isNotEmpty) {
+        return DateTime.tryParse(str);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> saveLastSyncAt(DateTime time) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_lastSyncAtKey, time.toIso8601String());
     } catch (_) {}
   }
 

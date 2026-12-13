@@ -121,8 +121,12 @@ class LawDataService {
   ];
 
   static LawExplanation? getById(String id) {
+    return getByIdFrom(explanations, id);
+  }
+
+  static LawExplanation? getByIdFrom(List<LawExplanation> list, String id) {
     try {
-      return explanations.firstWhere((e) => e.id == id);
+      return list.firstWhere((e) => e.id == id);
     } catch (_) {
       return null;
     }

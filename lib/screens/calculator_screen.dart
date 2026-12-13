@@ -2,7 +2,6 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/contract_model.dart';
-import '../models/tax_parameters_model.dart';
 import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
@@ -21,20 +20,18 @@ class CalculatorScreen extends StatefulWidget {
 class _CalculatorScreenState extends State<CalculatorScreen> {
   ContractType _currentContract = ContractType.dpp;
   bool _isHourly = true;
-  final TextEditingController _rateController =
-      TextEditingController(text: '250');
-  final TextEditingController _hoursController =
-      TextEditingController(text: '80');
-  double _sliderHours = 80;
+  final TextEditingController _rateController = TextEditingController();
+  final TextEditingController _hoursController = TextEditingController();
+  double _sliderHours = 0;
 
-  // Slevy na dani parameters from image
-  bool _hasDeclaration = true; // na poplatníka (ano / ne)
-  int _childrenCount = 3; // počet dětí (výchozí 3 dle obrázku)
+  // Slevy na dani parameters (výchozí prázdný stav)
+  bool _hasDeclaration = false; // na poplatníka (ano / ne)
+  int _childrenCount = 0; // počet dětí
   int _ztpChildrenCount = 0; // z toho počet dětí s průkazem ZTP/P (žádné)
   bool _hasDisability12 = false; // invalidní důchod 1. nebo 2. stupně (ne / ano)
   bool _hasDisability3 = false; // invalidní důchod 3. stupně (ne / ano)
   bool _hasZtp = false; // držitel průkazu ZTP/P (ne / ano)
-  bool _isStudent = true; // student do 26 let (pouze pro DPP a DPČ)
+  bool _isStudent = false; // student do 26 let (pouze pro DPP a DPČ)
 
   final Set<String> _openHelps = {};
 
@@ -61,13 +58,13 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
       if (type == ContractType.hpp) {
         if (_isHourly) {
           _isHourly = false;
-          _rateController.text = '45000';
+          _rateController.clear();
         }
         _isStudent = false; // Pro HPP student odebrán
       } else {
         if (!_isHourly) {
           _isHourly = true;
-          _rateController.text = '250';
+          _rateController.clear();
         }
       }
     });
@@ -75,11 +72,9 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
 
   void _switchInputMode(bool hourly) {
     setState(() {
-      _isHourly = hourly;
-      if (_isHourly) {
-        _rateController.text = '250';
-      } else {
-        _rateController.text = _currentContract == ContractType.hpp ? '48500' : '20000';
+      if (_isHourly != hourly) {
+        _isHourly = hourly;
+        _rateController.clear();
       }
     });
   }
@@ -169,7 +164,12 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
     );
   }
 
+  String _formatAmount(double value) {
+    return NumberFormat('#,##0', 'cs_CZ').format(value.round());
+  }
+
   void _showChildrenRateModelingDialog() {
+    final defaults = widget.appState.defaultTaxParams;
     final c1 = TextEditingController(text: widget.appState.taxParams.child1Relief.toInt().toString());
     final c2 = TextEditingController(text: widget.appState.taxParams.child2Relief.toInt().toString());
     final c3 = TextEditingController(text: widget.appState.taxParams.child3PlusRelief.toInt().toString());
@@ -196,19 +196,28 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                 TextField(
                   controller: c1,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '1. dítě (Kč / měs)', helperText: 'Zákonná sazba: 1 267 Kč'),
+                  decoration: InputDecoration(
+                    labelText: '1. dítě (Kč / měs)',
+                    helperText: 'Zákonná sazba: ${_formatAmount(defaults.child1Relief)} Kč',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: c2,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '2. dítě (Kč / měs)', helperText: 'Zákonná sazba: 1 860 Kč'),
+                  decoration: InputDecoration(
+                    labelText: '2. dítě (Kč / měs)',
+                    helperText: 'Zákonná sazba: ${_formatAmount(defaults.child2Relief)} Kč',
+                  ),
                 ),
                 const SizedBox(height: 10),
                 TextField(
                   controller: c3,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: '3. a další dítě (Kč / měs)', helperText: 'Zákonná sazba: 2 320 Kč'),
+                  decoration: InputDecoration(
+                    labelText: '3. a další dítě (Kč / měs)',
+                    helperText: 'Zákonná sazba: ${_formatAmount(defaults.child3PlusRelief)} Kč',
+                  ),
                 ),
               ],
             ),
@@ -218,9 +227,9 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
               onPressed: () {
                 widget.appState.updateTaxParams(
                   widget.appState.taxParams.copyWith(
-                    child1Relief: 1267.0,
-                    child2Relief: 1860.0,
-                    child3PlusRelief: 2320.0,
+                    child1Relief: defaults.child1Relief,
+                    child2Relief: defaults.child2Relief,
+                    child3PlusRelief: defaults.child3PlusRelief,
                   ),
                 );
                 Navigator.of(context).pop();
@@ -236,9 +245,9 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
               onPressed: () {
                 widget.appState.updateTaxParams(
                   widget.appState.taxParams.copyWith(
-                    child1Relief: double.tryParse(c1.text.replaceAll(' ', '')) ?? 1267.0,
-                    child2Relief: double.tryParse(c2.text.replaceAll(' ', '')) ?? 1860.0,
-                    child3PlusRelief: double.tryParse(c3.text.replaceAll(' ', '')) ?? 2320.0,
+                    child1Relief: double.tryParse(c1.text.replaceAll(' ', '')) ?? defaults.child1Relief,
+                    child2Relief: double.tryParse(c2.text.replaceAll(' ', '')) ?? defaults.child2Relief,
+                    child3PlusRelief: double.tryParse(c3.text.replaceAll(' ', '')) ?? defaults.child3PlusRelief,
                   ),
                 );
                 Navigator.of(context).pop();
@@ -460,83 +469,97 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       ],
                     ),
                     const SizedBox(height: 14),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _isHourly ? 'HODINOVÁ ODMĚNA' : 'HRUBÁ MĚSÍČNÍ MZDA',
-                                style: AppTypography.labelBadge(color: AppColors.onSurfaceVariant),
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final isCompact = constraints.maxWidth < 400;
+
+                        final rateField = Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _isHourly ? 'HODINOVÁ ODMĚNA' : 'HRUBÁ MĚSÍČNÍ MZDA',
+                              style: AppTypography.labelBadge(color: AppColors.onSurfaceVariant),
+                            ),
+                            const SizedBox(height: 4),
+                            TextField(
+                              controller: _rateController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              onChanged: (_) => setState(() {}),
+                              style: AppTypography.headlineSm(color: AppColors.onSurface),
+                              decoration: InputDecoration(
+                                hintText: _isHourly ? '0' : '0',
+                                suffixText: _isHourly ? 'Kč / hod' : 'Kč / měs',
                               ),
-                              const SizedBox(height: 4),
-                              TextField(
-                                controller: _rateController,
-                                keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                onChanged: (_) => setState(() {}),
-                                style: AppTypography.headlineSm(color: AppColors.onSurface),
-                                decoration: InputDecoration(
-                                  suffixText: _isHourly ? 'Kč / hod' : 'Kč / měs',
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        if (_isHourly) ...[
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            ),
+                          ],
+                        );
+
+                        final hoursField = Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'ODPRACOVÁNO',
-                                        style: AppTypography.labelBadge(color: AppColors.onSurfaceVariant),
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    if (_currentContract == ContractType.dpp)
-                                      Flexible(
-                                        child: Text(
-                                          'Max 300 h/rok',
-                                          style: AppTypography.labelLaw(color: AppColors.secondary),
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.end,
-                                        ),
-                                      )
-                                    else if (_currentContract == ContractType.dpc)
-                                      Flexible(
-                                        child: Text(
-                                          'Max 20 h/týden',
-                                          style: AppTypography.labelLaw(color: AppColors.secondary),
-                                          overflow: TextOverflow.ellipsis,
-                                          textAlign: TextAlign.end,
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                                const SizedBox(height: 4),
-                                TextField(
-                                  controller: _hoursController,
-                                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
-                                  onChanged: (val) {
-                                    final d = double.tryParse(val) ?? 0;
-                                    setState(() => _sliderHours = d.clamp(0, 300));
-                                  },
-                                  style: AppTypography.headlineSm(color: AppColors.onSurface),
-                                  decoration: const InputDecoration(
-                                    suffixText: 'hod',
+                                Flexible(
+                                  child: Text(
+                                    'ODPRACOVÁNO',
+                                    style: AppTypography.labelBadge(color: AppColors.onSurfaceVariant),
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
+                                const SizedBox(width: 8),
+                                if (_currentContract == ContractType.dpp)
+                                  Text(
+                                    'Max 300 h/rok',
+                                    style: AppTypography.labelLaw(color: AppColors.secondary),
+                                  )
+                                else if (_currentContract == ContractType.dpc)
+                                  Text(
+                                    'Max 20 h/týden',
+                                    style: AppTypography.labelLaw(color: AppColors.secondary),
+                                  ),
                               ],
                             ),
-                          ),
-                        ],
-                      ],
+                            const SizedBox(height: 4),
+                            TextField(
+                              controller: _hoursController,
+                              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                              onChanged: (val) {
+                                final d = double.tryParse(val) ?? 0;
+                                setState(() => _sliderHours = d.clamp(0, 300));
+                              },
+                              style: AppTypography.headlineSm(color: AppColors.onSurface),
+                              decoration: const InputDecoration(
+                                hintText: '0',
+                                suffixText: 'hod',
+                              ),
+                            ),
+                          ],
+                        );
+
+                        if (!_isHourly) {
+                          return rateField;
+                        }
+
+                        if (isCompact) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              rateField,
+                              const SizedBox(height: 12),
+                              hoursField,
+                            ],
+                          );
+                        }
+
+                        return Row(
+                          children: [
+                            Expanded(child: rateField),
+                            const SizedBox(width: 10),
+                            Expanded(child: hoursField),
+                          ],
+                        );
+                      },
                     ),
                     if (_isHourly) ...[
                       const SizedBox(height: 10),
@@ -562,7 +585,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                         ),
                         InkWell(
                           onTap: () {
-                            widget.appState.updateTaxParams(const TaxParameters());
+                            widget.appState.resetTaxParamsToDefault();
                             setState(() {});
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(
@@ -592,7 +615,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       title: 'na poplatníka',
                       statute: '§ 35ba',
                       helpText:
-                          'Základní sleva na poplatníka činí 2 570 Kč/měsíc (30 840 Kč ročně). Podmínkou je podepsané prohlášení k dani (růžový formulář). Snižuje vypočtenou daň až na 0 Kč.',
+                          'Základní sleva na poplatníka činí ${_formatAmount(widget.appState.defaultTaxParams.basicTaxRelief)} Kč/měsíc (${_formatAmount(widget.appState.defaultTaxParams.basicTaxRelief * 12)} Kč ročně). Podmínkou je podepsané prohlášení k dani (růžový formulář). Snižuje vypočtenou daň až na 0 Kč.',
                       control: _buildDropdownBool(
                         value: _hasDeclaration,
                         onChanged: (v) => setState(() => _hasDeclaration = v),
@@ -603,7 +626,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                         title: 'Sleva na poplatníka',
                         paramLabel: 'Základní sleva na poplatníka',
                         currentValue: widget.appState.taxParams.basicTaxRelief,
-                        defaultValue: 2570.0,
+                        defaultValue: widget.appState.defaultTaxParams.basicTaxRelief,
                         onSave: (val) => widget.appState.updateTaxParams(
                           widget.appState.taxParams.copyWith(basicTaxRelief: val),
                         ),
@@ -616,7 +639,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       title: 'počet dětí, na které je uplatňovaná sleva na dani',
                       statute: '§ 35c',
                       helpText:
-                          'Daňové zvýhodnění na vyživované dítě: 1. dítě 1 267 Kč/měs, 2. dítě 1 860 Kč/měs, 3. a každé další dítě 2 320 Kč/měs. Pokud je sleva vyšší než daň, vzniká nárok na vyplacení daňového bonusu.',
+                          'Daňové zvýhodnění na vyživované dítě: 1. dítě ${_formatAmount(widget.appState.defaultTaxParams.child1Relief)} Kč/měs, 2. dítě ${_formatAmount(widget.appState.defaultTaxParams.child2Relief)} Kč/měs, 3. a každé další dítě ${_formatAmount(widget.appState.defaultTaxParams.child3PlusRelief)} Kč/měs. Pokud je sleva vyšší než daň, vzniká nárok na vyplacení daňového bonusu.',
                       control: _buildDropdownChildren(
                         value: _childrenCount,
                         onChanged: (v) => setState(() {
@@ -671,7 +694,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       title: 'invalidní důchod 1. nebo 2. stupně',
                       statute: '§ 35ba',
                       helpText:
-                          'Sleva na invaliditu činí 210 Kč/měsíc (2 520 Kč ročně) pro poživatele invalidního důchodu pro invaliditu prvního nebo druhého stupně.',
+                          'Sleva na invaliditu činí ${_formatAmount(widget.appState.defaultTaxParams.disability12Relief)} Kč/měsíc (${_formatAmount(widget.appState.defaultTaxParams.disability12Relief * 12)} Kč ročně) pro poživatele invalidního důchodu pro invaliditu prvního nebo druhého stupně.',
                       control: _buildDropdownBool(
                         value: _hasDisability12,
                         onChanged: (v) => setState(() => _hasDisability12 = v),
@@ -682,7 +705,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                         title: 'Invalidní důchod 1. a 2. stupně',
                         paramLabel: 'Sleva na invaliditu 1. a 2. st.',
                         currentValue: widget.appState.taxParams.disability12Relief,
-                        defaultValue: 210.0,
+                        defaultValue: widget.appState.defaultTaxParams.disability12Relief,
                         onSave: (val) => widget.appState.updateTaxParams(
                           widget.appState.taxParams.copyWith(disability12Relief: val),
                         ),
@@ -695,7 +718,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       title: 'invalidní důchod 3. stupně',
                       statute: '§ 35ba',
                       helpText:
-                          'Sleva na invaliditu činí 420 Kč/měsíc (5 040 Kč ročně) pro poživatele invalidního důchodu pro invaliditu třetího stupně.',
+                          'Sleva na invaliditu činí ${_formatAmount(widget.appState.defaultTaxParams.disability3Relief)} Kč/měsíc (${_formatAmount(widget.appState.defaultTaxParams.disability3Relief * 12)} Kč ročně) pro poživatele invalidního důchodu pro invaliditu třetího stupně.',
                       control: _buildDropdownBool(
                         value: _hasDisability3,
                         onChanged: (v) => setState(() => _hasDisability3 = v),
@@ -706,7 +729,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                         title: 'Invalidní důchod 3. stupně',
                         paramLabel: 'Sleva na invaliditu 3. st.',
                         currentValue: widget.appState.taxParams.disability3Relief,
-                        defaultValue: 420.0,
+                        defaultValue: widget.appState.defaultTaxParams.disability3Relief,
                         onSave: (val) => widget.appState.updateTaxParams(
                           widget.appState.taxParams.copyWith(disability3Relief: val),
                         ),
@@ -719,7 +742,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                       title: 'držitel průkazu ZTP/P',
                       statute: '§ 35ba',
                       helpText:
-                          'Sleva pro držitele průkazu ZTP/P (zvlášť těžké postižení s průvodcem) činí 1 345 Kč/měsíc (16 140 Kč ročně).',
+                          'Sleva pro držitele průkazu ZTP/P (zvlášť těžké postižení s průvodcem) činí ${_formatAmount(widget.appState.defaultTaxParams.ztpRelief)} Kč/měsíc (${_formatAmount(widget.appState.defaultTaxParams.ztpRelief * 12)} Kč ročně).',
                       control: _buildDropdownBool(
                         value: _hasZtp,
                         onChanged: (v) => setState(() => _hasZtp = v),
@@ -730,7 +753,7 @@ class _CalculatorScreenState extends State<CalculatorScreen> {
                         title: 'Držitel průkazu ZTP/P',
                         paramLabel: 'Sleva pro držitele ZTP/P',
                         currentValue: widget.appState.taxParams.ztpRelief,
-                        defaultValue: 1345.0,
+                        defaultValue: widget.appState.defaultTaxParams.ztpRelief,
                         onSave: (val) => widget.appState.updateTaxParams(
                           widget.appState.taxParams.copyWith(ztpRelief: val),
                         ),

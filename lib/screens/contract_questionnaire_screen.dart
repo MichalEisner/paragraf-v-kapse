@@ -291,7 +291,9 @@ class _ContractQuestionnaireScreenState
     return count;
   }
 
-  int get _progressPercent => ((_verifiedCount / 10.0) * 100).round();
+  static const int _totalCheckItems = 7;
+
+  int get _progressPercent => ((_verifiedCount / _totalCheckItems) * 100).round();
 
   int get _score {
     if (_verifiedCount == 0) return 0;
@@ -331,8 +333,6 @@ class _ContractQuestionnaireScreenState
 
   int get _verifiedCount {
     int count = 0;
-    if (_companyController.text.trim().isNotEmpty) count++;
-    if (_wageController.text.trim().isNotEmpty) count++;
     if (_roleStatus != null) count++;
     if (_locationStatus != null) count++;
     if (_startDateStatus != null || _selectedStartDate != null) count++;
@@ -340,7 +340,6 @@ class _ContractQuestionnaireScreenState
     if (_probationStatus != null || _probationMonths != null) count++;
     if (_nonCompeteStatus != null) count++;
     if (_scheduleStatus != null) count++;
-    if (_roleController.text.trim().isNotEmpty || _notesController.text.trim().isNotEmpty) count++;
     return count;
   }
 
@@ -482,7 +481,7 @@ class _ContractQuestionnaireScreenState
       notes: _notesController.text.trim(),
       evaluationScore: _score,
       verifiedItemsCount: _verifiedCount,
-      totalItemsCount: 10,
+      totalItemsCount: _totalCheckItems,
       checkedClauses: {
         if (_roleStatus != null) 'roleStatus': _roleStatus.toString(),
         if (_locationStatus != null) 'locationStatus': _locationStatus.toString(),
@@ -787,7 +786,7 @@ class _ContractQuestionnaireScreenState
                                 ),
                                 const SizedBox(width: 4),
                                 Text(
-                                  '/ 10 položek ověřeno',
+                                  '/ $_totalCheckItems položek ověřeno',
                                   style: AppTypography.bodyMd(
                                     color: AppColors.onSurfaceVariant,
                                   ),
@@ -814,7 +813,7 @@ class _ContractQuestionnaireScreenState
                     ClipRRect(
                       borderRadius: BorderRadius.circular(999),
                       child: LinearProgressIndicator(
-                        value: _verifiedCount / 10.0,
+                        value: _verifiedCount / _totalCheckItems,
                         minHeight: 6,
                         backgroundColor: AppColors.surfaceContainer,
                         valueColor: AlwaysStoppedAnimation<Color>(
@@ -832,7 +831,7 @@ class _ContractQuestionnaireScreenState
                                 ? AppColors.surfaceContainerLow
                                 : (_verifiedCount == 0
                                     ? AppColors.surfaceContainerLow
-                                    : (_verifiedCount == 10
+                                    : (_verifiedCount == _totalCheckItems
                                         ? AppColors.secondaryContainer.withValues(alpha: 0.35)
                                         : AppColors.surfaceContainerLow))),
                         borderRadius: BorderRadius.circular(10),
@@ -849,7 +848,7 @@ class _ContractQuestionnaireScreenState
                                     ? Icons.warning_amber_rounded
                                     : (_verifiedCount == 0
                                         ? Icons.rule
-                                        : (_verifiedCount == 10 ? Icons.verified : Icons.timelapse))),
+                                        : (_verifiedCount == _totalCheckItems ? Icons.verified : Icons.timelapse))),
                             size: 22,
                             color: _criticalCount > 0
                                 ? AppColors.error
@@ -857,7 +856,7 @@ class _ContractQuestionnaireScreenState
                                     ? AppColors.primary
                                     : (_verifiedCount == 0
                                         ? AppColors.onSurfaceVariant
-                                        : (_verifiedCount == 10 ? AppColors.secondary : AppColors.primary))),
+                                        : (_verifiedCount == _totalCheckItems ? AppColors.secondary : AppColors.primary))),
                           ),
                           const SizedBox(width: 10),
                           Expanded(
@@ -869,15 +868,15 @@ class _ContractQuestionnaireScreenState
                                       ? '$_criticalCount ${_criticalCount == 1 ? "kritická chyba" : (_criticalCount < 5 ? "kritické chyby" : "kritických chyb")} – smlouva je neplatná!'
                                       : (_verifiedCount == 0
                                           ? 'Zatím nezkontrolováno (0 %)'
-                                          : (_verifiedCount < 10
-                                              ? '$_progressPercent % smlouvy zkontrolováno ($_verifiedCount z 10)'
+                                          : (_verifiedCount < _totalCheckItems
+                                              ? '$_progressPercent % smlouvy zkontrolováno ($_verifiedCount z $_totalCheckItems)'
                                               : '100 % smlouvy kompletně prověřeno')),
                                   style: AppTypography.labelButton(
                                     color: _criticalCount > 0
                                         ? AppColors.error
                                         : (_verifiedCount == 0
                                             ? AppColors.onSurface
-                                            : (_verifiedCount == 10 ? AppColors.secondary : AppColors.primary)),
+                                            : (_verifiedCount == _totalCheckItems ? AppColors.secondary : AppColors.primary)),
                                   ),
                                 ),
                                 const SizedBox(height: 2),
@@ -888,7 +887,7 @@ class _ContractQuestionnaireScreenState
                                           ? 'Začněte zodpovězením jednotlivých bodů níže pro ověření platnosti smlouvy.'
                                           : (_warningCount > 0
                                               ? '$_warningCount ${_warningCount == 1 ? "výstraha vyžaduje" : (_warningCount < 5 ? "výstrahy vyžadují" : "výstrah vyžaduje")} vyjasnění se zaměstnavatelem.'
-                                              : (_verifiedCount < 10
+                                              : (_verifiedCount < _totalCheckItems
                                                   ? 'Dosud ověřené položky jsou v pořádku. Pokračujte ve vyplňování.'
                                                   : 'Všechny klíčové náležitosti jsou v pořádku a v souladu se zákonem.'))),
                                   style: AppTypography.bodySm(
@@ -1141,9 +1140,9 @@ class _ContractQuestionnaireScreenState
             _buildContractDurationCard(),
             const SizedBox(height: 12),
 
-            // Item 4: Zkušební doba
+            // Item 5: Zkušební doba
             _buildCheckCard(
-              title: '4. Zkušební doba',
+              title: '5. Zkušební doba',
               statute: '§ 35 ZP',
               question: 'Obsahuje smlouva zkušební dobu a na jak dlouho?',
               helpId: 'help_probation',
@@ -1202,7 +1201,7 @@ class _ContractQuestionnaireScreenState
                             runSpacing: 4,
                             children: [
                               Text(
-                                '5. Konkurenční doložka',
+                                '6. Konkurenční doložka',
                                 style: AppTypography.bodyLg(
                                   color: AppColors.onSurface,
                                 ).copyWith(fontWeight: FontWeight.bold),
@@ -1311,6 +1310,7 @@ class _ContractQuestionnaireScreenState
                                 Navigator.of(context).push(
                                   ClauseDetailScreen.routeById(
                                     'konkurencni_dolozka',
+                                    appState: widget.appState,
                                   ),
                                 );
                               },
@@ -1361,9 +1361,9 @@ class _ContractQuestionnaireScreenState
             ),
             const SizedBox(height: 12),
 
-            // Item 6: Úvazek & rozvržení doby
+            // Item 7: Úvazek & rozvržení doby
             _buildCheckCard(
-              title: '6. Úvazek & rozvržení doby',
+              title: '7. Úvazek & rozvržení doby',
               statute: '§ 81 a násl.',
               question:
                   'Je ve smlouvě sjednán týdenní rozsah hodin a způsob rozvržení směn?',
@@ -1637,7 +1637,10 @@ class _ContractQuestionnaireScreenState
                     InkWell(
                       onTap: () {
                         Navigator.of(context).push(
-                          ClauseDetailScreen.routeById(explanationId),
+                          ClauseDetailScreen.routeById(
+                            explanationId,
+                            appState: widget.appState,
+                          ),
                         );
                       },
                       child: Text(
@@ -1826,7 +1829,10 @@ class _ContractQuestionnaireScreenState
           InkWell(
             onTap: () {
               Navigator.of(context).push(
-                ClauseDetailScreen.routeById(explanationId),
+                ClauseDetailScreen.routeById(
+                  explanationId,
+                  appState: widget.appState,
+                ),
               );
             },
             child: Container(
@@ -2202,7 +2208,7 @@ class _ContractQuestionnaireScreenState
                     runSpacing: 4,
                     children: [
                       Text(
-                        'Doba trvání pracovního poměru',
+                        '4. Doba trvání pracovního poměru',
                         style: AppTypography.bodyLg(color: AppColors.onSurface)
                             .copyWith(fontWeight: FontWeight.bold),
                       ),

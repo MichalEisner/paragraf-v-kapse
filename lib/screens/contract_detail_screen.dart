@@ -866,14 +866,21 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
     return ListenableBuilder(
       listenable: widget.appState,
       builder: (context, _) {
+        final now = DateTime.now();
         final shifts = widget.appState.getShiftsForContract(widget.contract.id);
-        final totalHours = widget.appState.getTotalHoursForContract(widget.contract.id);
+        final totalHours = widget.appState.getTotalHoursForContract(
+          widget.contract.id,
+          year: now.year,
+        );
         final rate = widget.contract.hourlyWage > 0 ? widget.contract.hourlyWage : 250.0;
         final currentShiftHours = double.tryParse(_hoursController.text.replaceAll(',', '.')) ?? 0;
         final calculatedShiftWage = currentShiftHours * rate;
 
-        final monthShifts = shifts;
-        final monthHours = monthShifts.fold<double>(0.0, (sum, s) => sum + s.hours);
+        final monthHours = widget.appState.getMonthlyHoursForContract(
+          widget.contract.id,
+          year: now.year,
+          month: now.month,
+        );
         final isHpp = widget.contract.contractType == ContractType.hpp;
         final monthGross = isHpp
             ? (widget.contract.monthlyGrossWage > 0
@@ -1150,7 +1157,7 @@ class _ContractDetailScreenState extends State<ContractDetailScreen> {
                                   color: AppColors.primaryFixed,
                                   borderRadius: BorderRadius.circular(999),
                                 ),
-                                child: Text('§ 75 ZP', style: AppTypography.labelLaw(color: AppColors.primary)),
+                                child: Text('Rok ${now.year} • § 75 ZP', style: AppTypography.labelLaw(color: AppColors.primary)),
                               ),
                             ],
                           ),

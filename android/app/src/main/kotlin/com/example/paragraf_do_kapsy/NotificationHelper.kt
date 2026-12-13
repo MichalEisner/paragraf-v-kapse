@@ -26,6 +26,7 @@ object NotificationHelper {
     private const val TAG = "NotificationHelper"
     private const val PREFS_NAME = "paragraf_alarms_prefs"
     const val CHANNEL_ID = "paragraf_alerts"
+    const val UPDATES_CHANNEL_ID = "paragraf_updates"
     const val ACTION_ALARM_TRIGGER = "com.example.paragraf_do_kapsy.ALARM_TRIGGER"
 
     fun ensureNotificationChannel(context: Context) {
@@ -44,6 +45,19 @@ object NotificationHelper {
                 setSound(soundUri, null)
             }
             notificationManager.createNotificationChannel(channel)
+
+            val updatesChannel = NotificationChannel(
+                UPDATES_CHANNEL_ID,
+                "Aktualizace a podpora",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Aktualizace právních vysvětlivek, daňových sazeb a odpovědi podpory"
+                enableLights(true)
+                enableVibration(true)
+                setShowBadge(true)
+                setSound(soundUri, null)
+            }
+            notificationManager.createNotificationChannel(updatesChannel)
         }
     }
 
@@ -52,7 +66,10 @@ object NotificationHelper {
         notificationId: Int,
         title: String,
         body: String,
-        contractId: String? = null
+        contractId: String? = null,
+        channelId: String = CHANNEL_ID,
+        actionType: String? = null,
+        ticketId: String? = null
     ) {
         ensureNotificationChannel(context)
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -76,6 +93,12 @@ object NotificationHelper {
             if (contractId != null) {
                 putExtra("contract_id", contractId)
             }
+            if (actionType != null) {
+                putExtra("actionType", actionType)
+            }
+            if (ticketId != null) {
+                putExtra("ticketId", ticketId)
+            }
         }
 
         val pendingFlags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -87,7 +110,7 @@ object NotificationHelper {
 
         val defaultSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
-        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(notifIconRes)
             .apply {
                 if (largeIconBitmap != null) {

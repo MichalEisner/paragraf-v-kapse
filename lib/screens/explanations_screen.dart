@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import '../models/law_explanation_model.dart';
 import '../services/law_data_service.dart';
+import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
 import '../widgets/app_logo_action.dart';
@@ -7,7 +9,9 @@ import '../widgets/statute_badge.dart';
 import 'clause_detail_screen.dart';
 
 class ExplanationsScreen extends StatefulWidget {
-  const ExplanationsScreen({super.key});
+  final AppState? appState;
+
+  const ExplanationsScreen({super.key, this.appState});
 
   @override
   State<ExplanationsScreen> createState() => _ExplanationsScreenState();
@@ -26,10 +30,20 @@ class _ExplanationsScreenState extends State<ExplanationsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final appState = widget.appState;
+    if (appState != null) {
+      return ListenableBuilder(
+        listenable: appState,
+        builder: (context, _) => _buildContent(context, appState.lawExplanations),
+      );
+    }
+    return _buildContent(context, LawDataService.explanations);
+  }
+
+  Widget _buildContent(BuildContext context, List<LawExplanation> allExplanations) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     AppColors.isDark = isDark;
 
-    final allExplanations = LawDataService.explanations;
     final filtered = allExplanations.where((e) {
       final matchesQuery = e.title.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           e.statuteRef.toLowerCase().contains(_searchQuery.toLowerCase()) ||
@@ -72,8 +86,15 @@ class _ExplanationsScreenState extends State<ExplanationsScreen> {
           AppLogoAction(),
         ],
       ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          if (widget.appState != null) {
+            await widget.appState!.syncWithRemote();
+          }
+        },
+        child: SingleChildScrollView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -290,6 +311,7 @@ class _ExplanationsScreenState extends State<ExplanationsScreen> {
             const SizedBox(height: 24),
           ],
         ),
+      ),
       ),
     );
   }

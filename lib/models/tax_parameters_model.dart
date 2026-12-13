@@ -1,3 +1,5 @@
+import '../utils/firestore_parsers.dart';
+
 class TaxParameters {
   final double dppThreshold;
   final double dpcThreshold;
@@ -11,6 +13,10 @@ class TaxParameters {
   final double disability12Relief;
   final double disability3Relief;
   final double ztpRelief;
+  final DateTime? effectiveFrom;
+  final int version;
+  final DateTime? updatedAt;
+  final String? changeNote;
 
   const TaxParameters({
     this.dppThreshold = 10500.0,
@@ -25,6 +31,10 @@ class TaxParameters {
     this.disability12Relief = 210.0,
     this.disability3Relief = 420.0,
     this.ztpRelief = 1345.0,
+    this.effectiveFrom,
+    this.version = 0,
+    this.updatedAt,
+    this.changeNote,
   });
 
   TaxParameters copyWith({
@@ -40,6 +50,10 @@ class TaxParameters {
     double? disability12Relief,
     double? disability3Relief,
     double? ztpRelief,
+    DateTime? effectiveFrom,
+    int? version,
+    DateTime? updatedAt,
+    String? changeNote,
   }) {
     return TaxParameters(
       dppThreshold: dppThreshold ?? this.dppThreshold,
@@ -54,8 +68,53 @@ class TaxParameters {
       disability12Relief: disability12Relief ?? this.disability12Relief,
       disability3Relief: disability3Relief ?? this.disability3Relief,
       ztpRelief: ztpRelief ?? this.ztpRelief,
+      effectiveFrom: effectiveFrom ?? this.effectiveFrom,
+      version: version ?? this.version,
+      updatedAt: updatedAt ?? this.updatedAt,
+      changeNote: changeNote ?? this.changeNote,
     );
   }
+
+  factory TaxParameters.fromJson(Map<String, dynamic> json) {
+    const defaults = TaxParameters();
+    return TaxParameters(
+      dppThreshold: parseFlexibleDouble(json['dppThreshold'], fallback: defaults.dppThreshold),
+      dpcThreshold: parseFlexibleDouble(json['dpcThreshold'], fallback: defaults.dpcThreshold),
+      socialInsuranceRate: parseFlexibleDouble(json['socialInsuranceRate'], fallback: defaults.socialInsuranceRate),
+      healthInsuranceRate: parseFlexibleDouble(json['healthInsuranceRate'], fallback: defaults.healthInsuranceRate),
+      taxRate: parseFlexibleDouble(json['taxRate'], fallback: defaults.taxRate),
+      basicTaxRelief: parseFlexibleDouble(json['basicTaxRelief'], fallback: defaults.basicTaxRelief),
+      child1Relief: parseFlexibleDouble(json['child1Relief'], fallback: defaults.child1Relief),
+      child2Relief: parseFlexibleDouble(json['child2Relief'], fallback: defaults.child2Relief),
+      child3PlusRelief: parseFlexibleDouble(json['child3PlusRelief'], fallback: defaults.child3PlusRelief),
+      disability12Relief: parseFlexibleDouble(json['disability12Relief'], fallback: defaults.disability12Relief),
+      disability3Relief: parseFlexibleDouble(json['disability3Relief'], fallback: defaults.disability3Relief),
+      ztpRelief: parseFlexibleDouble(json['ztpRelief'], fallback: defaults.ztpRelief),
+      effectiveFrom: parseFlexibleDateTime(json['effectiveFrom']),
+      version: parseFlexibleInt(json['version']),
+      updatedAt: parseFlexibleDateTime(json['updatedAt']),
+      changeNote: json['changeNote'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'dppThreshold': dppThreshold,
+        'dpcThreshold': dpcThreshold,
+        'socialInsuranceRate': socialInsuranceRate,
+        'healthInsuranceRate': healthInsuranceRate,
+        'taxRate': taxRate,
+        'basicTaxRelief': basicTaxRelief,
+        'child1Relief': child1Relief,
+        'child2Relief': child2Relief,
+        'child3PlusRelief': child3PlusRelief,
+        'disability12Relief': disability12Relief,
+        'disability3Relief': disability3Relief,
+        'ztpRelief': ztpRelief,
+        if (effectiveFrom != null) 'effectiveFrom': effectiveFrom!.toIso8601String(),
+        'version': version,
+        if (updatedAt != null) 'updatedAt': updatedAt!.toIso8601String(),
+        if (changeNote != null) 'changeNote': changeNote,
+      };
 }
 
 class TaxCalculationResult {

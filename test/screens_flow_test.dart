@@ -39,13 +39,14 @@ void main() {
     expect(find.text('2. Místo výkonu práce'), findsOneWidget);
     expect(find.text('3. Den nástupu do práce'), findsOneWidget);
     expect(find.text('Doplňková ujednání (nepovinné)'), findsOneWidget);
-    expect(find.text('Doba trvání pracovního poměru'), findsOneWidget);
-    expect(find.text('4. Zkušební doba'), findsOneWidget);
-    expect(find.text('5. Konkurenční doložka'), findsOneWidget);
+    expect(find.text('4. Doba trvání pracovního poměru'), findsOneWidget);
+    expect(find.text('5. Zkušební doba'), findsOneWidget);
+    expect(find.text('6. Konkurenční doložka'), findsOneWidget);
+    expect(find.text('7. Úvazek & rozvržení doby'), findsOneWidget);
     expect(find.text('Uložit do Mých smluv'), findsOneWidget);
 
     // Verify initial blank state when creating new contract
-    expect(find.text('/ 10 položek ověřeno'), findsOneWidget);
+    expect(find.text('/ 7 položek ověřeno'), findsOneWidget);
     expect(find.text('Zatím nezkontrolováno (0 %)'), findsOneWidget);
     expect(find.text('Zatím neověřeno'), findsWidgets);
     expect(find.text('Zatím nevybráno (klikněte pro výběr)'), findsOneWidget);

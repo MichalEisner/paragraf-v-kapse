@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/feedback_ticket_model.dart';
+import '../services/firebase_bootstrap.dart';
+import '../services/native_bridge_service.dart';
 import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
-import '../services/native_bridge_service.dart';
 import '../utils/date_formatter.dart';
 import '../widgets/app_logo_action.dart';
 
@@ -48,17 +50,24 @@ class FeedbackHistoryScreen extends StatelessWidget {
               AppLogoAction(),
             ],
           ),
-          body: tickets.isEmpty
-              ? _buildEmptyState(context)
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
-                  itemCount: tickets.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 12),
-                  itemBuilder: (context, index) {
-                    final ticket = tickets[index];
-                    return _buildTicketCard(context, ticket);
-                  },
-                ),
+          body: RefreshIndicator(
+            onRefresh: () => appState.syncFeedbackTickets(),
+            child: tickets.isEmpty
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: [_buildEmptyState(context)],
+                  )
+                : ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 32),
+                    itemCount: tickets.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 12),
+                    itemBuilder: (context, index) {
+                      final ticket = tickets[index];
+                      return _buildTicketCard(context, ticket);
+                    },
+                  ),
+          ),
         );
       },
     );
@@ -71,6 +80,7 @@ class FeedbackHistoryScreen extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
+            const SizedBox(height: 48),
             Container(
               padding: const EdgeInsets.all(20),
               decoration: BoxDecoration(
@@ -136,25 +146,41 @@ class FeedbackHistoryScreen extends StatelessWidget {
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: AppColors.surfaceContainerHigh,
-                          borderRadius: BorderRadius.circular(6),
+                  Expanded(
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceContainerHigh,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            '#${ticket.id}',
+                            style: AppTypography.labelLaw(color: AppColors.primary),
+                          ),
                         ),
-                        child: Text(
-                          '#${ticket.id}',
-                          style: AppTypography.labelLaw(color: AppColors.primary),
+                        Text(
+                          ticket.category,
+                          style: AppTypography.labelBadge(color: AppColors.onSurfaceVariant),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        ticket.category,
-                        style: AppTypography.labelBadge(color: AppColors.onSurfaceVariant),
-                      ),
-                    ],
+                        if (ticket.pendingSync)
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: AppColors.warning.withValues(alpha: 0.15),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              'Čeká na síť',
+                              style: AppTypography.labelBadge(color: AppColors.warning),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -262,12 +288,60 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
   final ScrollController _scrollController = ScrollController();
   bool _isOnline = true;
   bool _isCheckingConnectivity = false;
-  bool _simulatedOffline = false;
+  StreamSubscription<FeedbackTicket?>? _ticketSub;
+  StreamSubscription<List<TicketMessage>>? _messagesSub;
+  FeedbackTicket? _liveTicket;
+  List<TicketMessage>? _liveMessages;
+  bool _hasDoneInitialRemoteScroll = false;
 
   @override
   void initState() {
     super.initState();
     _checkConnectivity();
+    _startFirestoreWatchers();
+    _scrollToBottom(animate: false);
+  }
+
+  void _scrollToBottom({bool animate = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final target = _scrollController.position.maxScrollExtent;
+      if (animate) {
+        _scrollController.animateTo(
+          target,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+        );
+      } else {
+        _scrollController.jumpTo(target);
+      }
+    });
+  }
+
+  void _startFirestoreWatchers() {
+    if (!FirebaseBootstrap.isAvailable || FirebaseBootstrap.currentUserId == null) {
+      return;
+    }
+
+    final remote = widget.appState.feedbackRemoteService;
+    _ticketSub = remote.watchTicket(widget.ticketId).listen((ticket) {
+      if (!mounted || ticket == null) return;
+      setState(() => _liveTicket = ticket);
+      widget.appState.updateTicketStatus(
+        widget.ticketId,
+        ticket.status,
+        adminNote: ticket.adminNote,
+      );
+    }, onError: (_) {});
+
+    _messagesSub = remote.watchTicketMessages(widget.ticketId).listen((messages) {
+      if (!mounted) return;
+      final isFirstRemoteLoad = !_hasDoneInitialRemoteScroll;
+      _hasDoneInitialRemoteScroll = true;
+      setState(() => _liveMessages = messages);
+      widget.appState.updateTicketMessagesLocally(widget.ticketId, messages);
+      _scrollToBottom(animate: !isFirstRemoteLoad);
+    }, onError: (_) {});
   }
 
   Future<void> _checkConnectivity() async {
@@ -275,7 +349,7 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
     final connected = await NativeBridgeService.isInternetConnected();
     if (mounted) {
       setState(() {
-        _isOnline = _simulatedOffline ? false : connected;
+        _isOnline = connected;
         _isCheckingConnectivity = false;
       });
     }
@@ -283,42 +357,23 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
 
   @override
   void dispose() {
+    _ticketSub?.cancel();
+    _messagesSub?.cancel();
     _replyController.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
   Future<void> _sendReply([FeedbackTicket? ticket]) async {
-    if (ticket != null && (ticket.status == TicketStatus.resolved || ticket.status == TicketStatus.closed)) {
+    if (ticket != null &&
+        (ticket.status == TicketStatus.resolved ||
+            ticket.status == TicketStatus.closed)) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           backgroundColor: AppColors.secondary,
           behavior: SnackBarBehavior.floating,
-          content: const Text('Podnět byl již vyřešen. Do vyřešeného podnětu nelze psát.'),
-        ),
-      );
-      return;
-    }
-
-    if (!_simulatedOffline) {
-      final connected = await NativeBridgeService.isInternetConnected();
-      if (!connected && mounted) {
-        setState(() => _isOnline = false);
-      }
-    }
-
-    if (!_isOnline) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          backgroundColor: AppColors.error,
-          behavior: SnackBarBehavior.floating,
-          content: const Row(
-            children: [
-              Icon(Icons.wifi_off, color: Colors.white, size: 18),
-              SizedBox(width: 8),
-              Expanded(child: Text('Bez připojení k internetu nelze odeslat zprávu.')),
-            ],
+          content: const Text(
+            'Podnět byl již vyřešen. Do vyřešeného podnětu nelze psát.',
           ),
         ),
       );
@@ -327,144 +382,32 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
 
     final text = _replyController.text.trim();
     if (text.isEmpty) return;
-    widget.appState.addMessageToTicket(widget.ticketId, text);
-    _replyController.clear();
-    // Scroll down
-    Future.delayed(const Duration(milliseconds: 150), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
 
-  void _simulateAdminResponse(FeedbackTicket ticket) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: AppColors.surface,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) {
-        return Padding(
-          padding: const EdgeInsets.all(20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Simulace zprávy administrátora',
-                style: AppTypography.headlineSm(color: AppColors.primary),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                'Připraveno pro budoucí propojení s administrátorským panelem. Vyberte ukázkovou reakci podpory:',
-                style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
-              ),
-              const SizedBox(height: 14),
-              ListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.warning.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.hourglass_top, color: AppColors.warning, size: 20),
-                ),
-                title: const Text('Označit: V řešení'),
-                subtitle: const Text('Admin odpoví: „Prověřujeme chybu výpočtu u DPP.“'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  widget.appState.updateTicketStatus(ticket.id, TicketStatus.inProgress);
-                  widget.appState.addMessageToTicket(
-                    ticket.id,
-                    'Dobrý den, děkujeme za nahlášení. Váš podnět jsme předali vývojovému týmu k prověření a právě na něm pracujeme.',
-                    isAdmin: true,
-                  );
-                },
-              ),
-              ListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: AppColors.secondary.withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(Icons.check_circle, color: AppColors.secondary, size: 20),
-                ),
-                title: const Text('Označit: Vyřešeno'),
-                subtitle: const Text('Admin odpoví: „Opraveno v aktualizaci.“'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  widget.appState.updateTicketStatus(ticket.id, TicketStatus.resolved);
-                  widget.appState.addMessageToTicket(
-                    ticket.id,
-                    'Zdravíme vás, podnět byl úspěšně vyřešen a oprava bude součástí nejbližší aktualizace aplikace. Děkujeme za pomoc!',
-                    isAdmin: true,
-                  );
-                },
-              ),
-              if (ticket.status == TicketStatus.resolved || ticket.status == TicketStatus.closed)
-                ListTile(
-                  leading: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: BoxDecoration(
-                      color: AppColors.primary.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
-                    ),
-                    child: Icon(Icons.replay, color: AppColors.primary, size: 20),
-                  ),
-                  title: const Text('Znovu otevřít podnět'),
-                  subtitle: const Text('Vrátí stav na „V řešení“ a odemkne psaní zpráv.'),
-                  onTap: () {
-                    Navigator.of(ctx).pop();
-                    widget.appState.updateTicketStatus(ticket.id, TicketStatus.inProgress);
-                    widget.appState.addMessageToTicket(
-                      ticket.id,
-                      'Podnět byl administrátorem znovu otevřen.',
-                      isAdmin: true,
-                    );
-                  },
-                ),
-              const Divider(),
-              ListTile(
-                leading: Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: (_isOnline ? AppColors.error : AppColors.secondary).withValues(alpha: 0.15),
-                    shape: BoxShape.circle,
-                  ),
-                  child: Icon(
-                    _isOnline ? Icons.wifi_off : Icons.wifi,
-                    color: _isOnline ? AppColors.error : AppColors.secondary,
-                    size: 20,
-                  ),
-                ),
-                title: Text(_isOnline ? 'Test: Přepnout do režimu Offline' : 'Test: Obnovit režim Online'),
-                subtitle: Text(_isOnline
-                    ? 'Nasimuluje stav bez internetu a uzamkne chat.'
-                    : 'Znovu zapne internet a odemkne odesílání zpráv.'),
-                onTap: () {
-                  Navigator.of(ctx).pop();
-                  setState(() {
-                    _simulatedOffline = !_simulatedOffline;
-                    NativeBridgeService.simulatedOnline = _simulatedOffline ? false : null;
-                    if (_simulatedOffline) {
-                      _isOnline = false;
-                    } else {
-                      _checkConnectivity();
-                    }
-                  });
-                },
-              ),
-            ],
+    // Clear input immediately on submit so the user gets instant feedback
+    _replyController.clear();
+
+    final connected = await NativeBridgeService.isInternetConnected();
+    if (mounted && connected != _isOnline) {
+      setState(() => _isOnline = connected);
+    }
+
+    try {
+      await widget.appState.addMessageToTicket(widget.ticketId, text);
+    } catch (_) {}
+
+    if (!connected && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: AppColors.inverseSurface,
+          behavior: SnackBarBehavior.floating,
+          content: const Text(
+            'Jste offline. Zpráva byla uložena a odešle se po obnovení připojení.',
           ),
-        );
-      },
-    );
+        ),
+      );
+    }
+
+    _scrollToBottom(animate: true);
   }
 
   @override
@@ -476,7 +419,7 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
       listenable: widget.appState,
       builder: (context, _) {
         final tickets = widget.appState.feedbackTickets;
-        final ticket = tickets.firstWhere(
+        final localTicket = tickets.firstWhere(
           (t) => t.id == widget.ticketId,
           orElse: () => FeedbackTicket(
             id: widget.ticketId,
@@ -486,6 +429,24 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
             createdAt: DateTime.now(),
           ),
         );
+
+        final ticket = _liveTicket != null
+            ? localTicket.copyWith(
+                status: _liveTicket!.status,
+                title: _liveTicket!.title,
+                category: _liveTicket!.category,
+                description: _liveTicket!.description,
+                updatedAt: _liveTicket!.updatedAt,
+              )
+            : localTicket;
+
+        final messages = (_liveMessages != null && _liveMessages!.isNotEmpty)
+            ? _liveMessages!
+            : ticket.messages;
+
+        final hasInitialInMessages = messages.isNotEmpty &&
+            messages.first.isFromUser &&
+            messages.first.text.trim() == ticket.description.trim();
 
         final statusColor = ticket.statusColor;
 
@@ -503,29 +464,24 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                     decoration: BoxDecoration(
-                      color: AppColors.errorContainer,
+                      color: AppColors.warning.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: AppColors.error.withValues(alpha: 0.4)),
+                      border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.wifi_off, size: 12, color: AppColors.error),
+                        Icon(Icons.cloud_off, size: 12, color: AppColors.warning),
                         const SizedBox(width: 4),
                         Text(
                           'Offline',
-                          style: AppTypography.labelBadge(color: AppColors.error)
+                          style: AppTypography.labelBadge(color: AppColors.warning)
                               .copyWith(fontWeight: FontWeight.bold),
                         ),
                       ],
                     ),
                   ),
                 ),
-              IconButton(
-                icon: const Icon(Icons.admin_panel_settings_outlined),
-                tooltip: 'Simulovat odpověď admina / test',
-                onPressed: () => _simulateAdminResponse(ticket),
-              ),
               const AppLogoAction(),
             ],
           ),
@@ -617,23 +573,23 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
                     ),
                     const SizedBox(height: 14),
 
-                    // Initial ticket description as first user message
-                    _buildMessageBubble(
-                      sender: 'user',
-                      senderName: 'Vy (autor)',
-                      text: ticket.description,
-                      timestamp: ticket.createdAt,
-                      isInitial: true,
-                    ),
+                    if (!hasInitialInMessages && ticket.description.isNotEmpty)
+                      _buildMessageBubble(
+                        sender: 'user',
+                        senderName: 'Vy (autor)',
+                        text: ticket.description,
+                        timestamp: ticket.createdAt,
+                      ),
 
-                    // Follow-up messages
-                    ...ticket.messages.map((m) {
+                    ...messages.map((m) {
+                      if (m.isSystem) {
+                        return _buildSystemMessage(m.text, m.timestamp);
+                      }
                       return _buildMessageBubble(
                         sender: m.sender,
-                        senderName: m.isFromAdmin ? 'Podpora Paragraf v kapse' : 'Vy',
+                        senderName: m.isFromAdmin ? m.senderName : 'Vy',
                         text: m.text,
                         timestamp: m.timestamp,
-                        isInitial: false,
                       );
                     }),
                   ],
@@ -641,7 +597,8 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
               ),
 
               // Bottom Input Bar OR Resolved Notice
-              if (ticket.status == TicketStatus.resolved || ticket.status == TicketStatus.closed)
+              if (ticket.status == TicketStatus.resolved ||
+                  ticket.status == TicketStatus.closed)
                 Container(
                   width: double.infinity,
                   padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
@@ -674,7 +631,9 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Podnět byl vyřešen',
+                                  ticket.status == TicketStatus.closed
+                                      ? 'Podnět byl uzavřen'
+                                      : 'Podnět byl vyřešen',
                                   style: AppTypography.labelLaw(color: AppColors.secondary)
                                       .copyWith(fontWeight: FontWeight.bold),
                                 ),
@@ -692,60 +651,36 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
                   ),
                 )
               else ...[
-                // Offline Warning Banner
                 if (!_isOnline)
                   Container(
                     width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     margin: const EdgeInsets.fromLTRB(16, 6, 16, 8),
                     decoration: BoxDecoration(
-                      color: AppColors.errorContainer,
+                      color: AppColors.surfaceContainerLow,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppColors.error.withValues(alpha: 0.35)),
+                      border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
                     ),
                     child: Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppColors.error.withValues(alpha: 0.15),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(Icons.wifi_off_rounded, size: 20, color: AppColors.error),
-                        ),
+                        Icon(Icons.cloud_off_rounded, size: 20, color: AppColors.warning),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Zařízení není připojeno k internetu',
-                                style: AppTypography.labelLaw(color: AppColors.onErrorContainer)
-                                    .copyWith(fontWeight: FontWeight.bold),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Zprávy s administrátorem vyžadují internetové připojení. Jakmile se telefon připojí, chat bude opět aktivní.',
-                                style: AppTypography.bodySm(color: AppColors.onErrorContainer),
-                              ),
-                            ],
+                          child: Text(
+                            'Jste offline. Zprávy lze napsat již nyní a odešlou se automaticky po obnovení připojení.',
+                            style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
                           ),
                         ),
-                        const SizedBox(width: 6),
                         IconButton(
                           tooltip: 'Zkontrolovat připojení',
                           icon: _isCheckingConnectivity
                               ? const SizedBox(
                                   width: 16,
                                   height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                  child: CircularProgressIndicator(strokeWidth: 2),
                                 )
                               : const Icon(Icons.refresh, size: 18),
                           onPressed: _isCheckingConnectivity ? null : _checkConnectivity,
-                          style: IconButton.styleFrom(
-                            backgroundColor: AppColors.error,
-                            foregroundColor: Colors.white,
-                          ),
                         ),
                       ],
                     ),
@@ -765,14 +700,13 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
                         Expanded(
                           child: TextField(
                             controller: _replyController,
-                            enabled: _isOnline,
-                            style: AppTypography.bodyMd(color: _isOnline ? AppColors.onSurface : AppColors.outline),
+                            style: AppTypography.bodyMd(color: AppColors.onSurface),
                             decoration: InputDecoration(
                               hintText: _isOnline
                                   ? 'Napsat zprávu pro administrátora...'
-                                  : 'Zprávy nelze odesílat bez připojení k internetu',
+                                  : 'Napsat zprávu (odešle se po připojení)...',
                               hintStyle: AppTypography.bodySm(color: AppColors.outline),
-                              fillColor: _isOnline ? AppColors.surfaceContainerLow : AppColors.surfaceContainerLowest,
+                              fillColor: AppColors.surfaceContainerLow,
                               filled: true,
                               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                               border: OutlineInputBorder(
@@ -783,21 +717,17 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
                                 borderRadius: BorderRadius.circular(24),
                                 borderSide: BorderSide(color: AppColors.hairlineBorder),
                               ),
-                              disabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(24),
-                                borderSide: BorderSide(color: AppColors.hairlineBorder.withValues(alpha: 0.5)),
-                              ),
                             ),
-                            onSubmitted: _isOnline ? (_) => _sendReply(ticket) : null,
+                            onSubmitted: (_) => _sendReply(ticket),
                           ),
                         ),
                         const SizedBox(width: 8),
                         IconButton.filled(
-                          onPressed: _isOnline ? () => _sendReply(ticket) : null,
-                          icon: Icon(_isOnline ? Icons.send : Icons.cloud_off, size: 18),
+                          onPressed: () => _sendReply(ticket),
+                          icon: Icon(_isOnline ? Icons.send : Icons.schedule_send, size: 18),
                           style: IconButton.styleFrom(
-                            backgroundColor: _isOnline ? AppColors.primaryContainer : AppColors.outlineVariant,
-                            foregroundColor: _isOnline ? Colors.white : AppColors.outline,
+                            backgroundColor: AppColors.primaryContainer,
+                            foregroundColor: Colors.white,
                           ),
                         ),
                       ],
@@ -824,7 +754,7 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
       children: List.generate(steps.length, (idx) {
         final isCompleted = idx <= currentStep;
         final isCurrent = idx == currentStep;
-        Color stepColor = isCompleted
+        final Color stepColor = isCompleted
             ? (idx == 2 ? AppColors.secondary : (idx == 1 ? AppColors.warning : AppColors.primary))
             : AppColors.outlineVariant;
 
@@ -867,12 +797,40 @@ class _FeedbackDetailScreenState extends State<FeedbackDetailScreen> {
     );
   }
 
+  Widget _buildSystemMessage(String text, DateTime timestamp) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Center(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          decoration: BoxDecoration(
+            color: AppColors.surfaceContainerLow,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.hairlineBorder),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.info_outline, size: 14, color: AppColors.outline),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  '$text • ${CzechDateFormatter.formatDateTime(timestamp)}',
+                  style: AppTypography.labelBadge(color: AppColors.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildMessageBubble({
     required String sender,
     required String senderName,
     required String text,
     required DateTime timestamp,
-    required bool isInitial,
   }) {
     final isUser = sender == 'user';
 

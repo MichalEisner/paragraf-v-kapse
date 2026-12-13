@@ -3,8 +3,10 @@ import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../models/law_explanation_model.dart';
 import '../services/law_data_service.dart';
+import '../state/app_state.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_typography.dart';
+import '../utils/youtube_utils.dart';
 import '../widgets/app_logo_action.dart';
 import '../widgets/statute_badge.dart';
 
@@ -19,24 +21,41 @@ class ClauseDetailScreen extends StatelessWidget {
     );
   }
 
-  static Route routeById(String id) {
-    final exp = LawDataService.getById(id) ?? LawDataService.explanations.first;
+  static Route routeById(String id, {AppState? appState}) {
+    final exp = appState?.getExplanationById(id) ??
+        LawDataService.getById(id) ??
+        LawDataService.explanations.first;
     return MaterialPageRoute(
       builder: (_) => ClauseDetailScreen(explanation: exp),
     );
   }
 
   Future<void> _openVideo(BuildContext context) async {
-    final uri = Uri.parse(explanation.youtubeUrl);
+    final uri = YoutubeUtils.normalizeVideoUri(explanation.youtubeUrl);
+    if (uri == null) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Neplatný odkaz na video.')),
+        );
+      }
+      return;
+    }
+
     try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri, mode: LaunchMode.externalApplication);
-      } else {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Nelze otevřít odkaz na video.')),
-          );
-        }
+      var launched = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        launched = await launchUrl(
+          uri,
+          mode: LaunchMode.platformDefault,
+        );
+      }
+      if (!launched && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Nelze otevřít odkaz na video.')),
+        );
       }
     } catch (_) {
       if (context.mounted) {
@@ -45,6 +64,66 @@ class ClauseDetailScreen extends StatelessWidget {
         );
       }
     }
+  }
+
+  Widget _buildVideoFallbackBackground() {
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF0F2557),
+            Color(0xFF1E3A8A),
+            Color(0xFF0F172A),
+          ],
+        ),
+      ),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned(
+            right: -18,
+            bottom: -18,
+            child: Opacity(
+              opacity: 0.14,
+              child: Image.asset(
+                'assets/images/app_logo.png',
+                width: 120,
+                height: 120,
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => const Icon(
+                  Icons.balance,
+                  size: 96,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 16,
+            bottom: 12,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.ondemand_video_rounded,
+                  size: 15,
+                  color: Colors.white.withValues(alpha: 0.72),
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  'Klepněte pro spuštění videa',
+                  style: AppTypography.labelBadge(
+                    color: Colors.white.withValues(alpha: 0.8),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   void _copySafeClause(BuildContext context) {
@@ -158,135 +237,191 @@ class ClauseDetailScreen extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             // Video Card
-            Container(
-              decoration: BoxDecoration(
-                color: AppColors.inverseSurface,
-                borderRadius: BorderRadius.circular(16),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.1),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
+            Builder(
+              builder: (context) {
+                final thumbnailUrl = YoutubeUtils.resolveThumbnailUrl(
+                  customThumbnailUrl: explanation.videoThumbnailUrl,
+                  youtubeUrl: explanation.youtubeUrl,
+                );
+                return Container(
+                  decoration: BoxDecoration(
+                    color: AppColors.inverseSurface,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.1),
+                        blurRadius: 10,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Container(
-                    height: 160,
-                    width: double.infinity,
-                    color: const Color(0xFF1E293B),
-                    child: Stack(
-                      children: [
-                        Center(
-                          child: Icon(
-                            Icons.play_circle_fill,
-                            size: 64,
-                            color: AppColors.tertiaryFixed.withValues(alpha: 0.9),
-                          ),
-                        ),
-                        Positioned(
-                          top: 12,
-                          left: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppColors.tertiaryContainer,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
+                  clipBehavior: Clip.antiAlias,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: () => _openVideo(context),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            height: 180,
+                            width: double.infinity,
+                            child: Stack(
+                              fit: StackFit.expand,
                               children: [
-                                Icon(
-                                  Icons.smart_display,
-                                  size: 14,
-                                  color: AppColors.onTertiary,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  'YouTube výklad',
-                                  style: AppTypography.labelBadge(
-                                    color: AppColors.onTertiary,
+                                if (thumbnailUrl != null)
+                                  Image.network(
+                                    thumbnailUrl,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, _, _) =>
+                                        _buildVideoFallbackBackground(),
+                                    loadingBuilder: (context, child, progress) {
+                                      if (progress == null) return child;
+                                      return _buildVideoFallbackBackground();
+                                    },
+                                  )
+                                else
+                                  _buildVideoFallbackBackground(),
+                                // Subtle dark scrim so play button & badges stay readable
+                                Container(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.black.withValues(alpha: 0.25),
+                                        Colors.black.withValues(alpha: 0.45),
+                                      ],
+                                    ),
                                   ),
+                                ),
+                                Center(
+                                  child: Container(
+                                    width: 60,
+                                    height: 60,
+                                    decoration: BoxDecoration(
+                                      color: AppColors.tertiaryContainer
+                                          .withValues(alpha: 0.92),
+                                      shape: BoxShape.circle,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.35),
+                                          blurRadius: 12,
+                                          offset: const Offset(0, 4),
+                                        ),
+                                      ],
+                                    ),
+                                    child: const Icon(
+                                      Icons.play_arrow_rounded,
+                                      size: 38,
+                                      color: Colors.white,
+                                    ),
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 12,
+                                  left: 12,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: AppColors.tertiaryContainer,
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          Icons.smart_display,
+                                          size: 14,
+                                          color: AppColors.onTertiary,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          'YouTube výklad',
+                                          style: AppTypography.labelBadge(
+                                            color: AppColors.onTertiary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                                if (explanation.videoDuration.isNotEmpty)
+                                  Positioned(
+                                    top: 12,
+                                    right: 12,
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 2,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            Colors.black.withValues(alpha: 0.65),
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Icon(
+                                            Icons.timer,
+                                            size: 12,
+                                            color: AppColors.tertiaryFixedDim,
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            explanation.videoDuration,
+                                            style: AppTypography.labelBadge(
+                                              color: Colors.white,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  explanation.videoTitle,
+                                  style: AppTypography.headlineSm(
+                                    color: AppColors.surface,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Sledovat na kanálu Paragraf v kapse',
+                                      style: AppTypography.bodySm(
+                                        color: AppColors.primaryFixedDim,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Icon(
+                                      Icons.open_in_new,
+                                      size: 14,
+                                      color: AppColors.primaryFixedDim,
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
                           ),
-                        ),
-                        Positioned(
-                          top: 12,
-                          right: 12,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.black.withValues(alpha: 0.6),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  Icons.timer,
-                                  size: 12,
-                                  color: AppColors.tertiaryFixedDim,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  explanation.videoDuration,
-                                  style: AppTypography.labelBadge(
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          explanation.videoTitle,
-                          style: AppTypography.headlineSm(
-                            color: AppColors.surface,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        InkWell(
-                          onTap: () => _openVideo(context),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                'Sledovat na kanálu Paragraf v kapse',
-                                style: AppTypography.bodySm(
-                                  color: AppColors.primaryFixedDim,
-                                ),
-                              ),
-                              const SizedBox(width: 4),
-                              Icon(
-                                Icons.open_in_new,
-                                size: 14,
-                                color: AppColors.primaryFixedDim,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
+                );
+              },
             ),
             const SizedBox(height: 16),
             // Practical explanation

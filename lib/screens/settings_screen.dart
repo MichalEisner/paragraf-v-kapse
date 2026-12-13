@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import '../models/feedback_ticket_model.dart';
 import 'feedback_history_screen.dart';
 import '../services/backup_crypto_service.dart';
+import '../services/diagnostics_collector.dart';
+import '../services/feedback_remote_service.dart';
 import '../services/native_bridge_service.dart';
 import '../services/notification_scheduler_service.dart';
 import '../state/app_state.dart';
@@ -142,13 +144,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     final fileName = 'paragraf_zaloha_${now.year}_${now.month}_${now.day}.paragraf';
 
                     try {
-                      final file = await _cryptoService.saveBackupFile(
-                        backupString: encryptedString,
+                      final nativeSavedPath =
+                          await NativeBridgeService.saveBackupFileToDownloads(
                         fileName: fileName,
+                        content: encryptedString,
                       );
+                      final displayPath = nativeSavedPath ??
+                          (await _cryptoService.saveBackupFile(
+                            backupString: encryptedString,
+                            fileName: fileName,
+                          ))
+                              .path;
                       if (!mounted || !ctx.mounted) return;
                       Navigator.of(ctx).pop();
-                      _showBackupCreatedModal(file.path, encryptedString);
+                      _showBackupCreatedModal(displayPath, encryptedString);
                     } catch (e) {
                       setDialogState(() => errorMsg = 'Chyba při ukládání: $e');
                     }
@@ -279,11 +288,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       child: FilledButton.tonalIcon(
                         onPressed: () async {
                           setDialogState(() => errorMsg = null);
-                          final content = await NativeBridgeService.pickBackupFileContent();
-                          if (content != null && content.isNotEmpty) {
+                          final picked = await NativeBridgeService.pickBackupFile();
+                          if (picked != null && picked.content.isNotEmpty) {
                             setDialogState(() {
-                              dataController.text = content;
-                              selectedFileName = 'Vybraný soubor ze zařízení';
+                              dataController.text = picked.content;
+                              selectedFileName = picked.name;
                             });
                           }
                         },
@@ -324,16 +333,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     // Found local backup files in Downloads
                     if (localFiles.isNotEmpty && selectedFileName == null) ...[
                       const SizedBox(height: 14),
-                      Text('NALEZENÉ ZÁLOHY V TELEFONU:', style: AppTypography.labelLaw(color: AppColors.outline)),
+                      Text('NALEZENÉ ZÁLOHY VE STAŽENÝCH SOUBORECH:', style: AppTypography.labelLaw(color: AppColors.outline)),
                       const SizedBox(height: 6),
-                      ...localFiles.take(3).map((f) {
+                      ...localFiles.take(5).map((f) {
                         return Padding(
                           padding: const EdgeInsets.only(bottom: 6),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(8),
                             onTap: () async {
                               try {
-                                final text = await f.file.readAsString();
+                                final text = await f.readContent();
                                 setDialogState(() {
                                   dataController.text = text;
                                   selectedFileName = f.name;
@@ -573,93 +582,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
   }
 
-  // Bug Report Dialog
-  Future<void> _showBugReportDialog() async {
-    final isOnlineInitial = await NativeBridgeService.isInternetConnected();
+  // Bug Report Dialog (supports offline queuing via Firestore offline persistence)
+  Future<void> _showBugReportDialog({String sourceScreen = 'Nastavení'}) async {
+    var isOnline = await NativeBridgeService.isInternetConnected();
     if (!mounted) return;
 
-    if (!isOnlineInitial) {
-      showDialog(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: AppColors.surface,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          title: Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: AppColors.error.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(Icons.wifi_off_rounded, color: AppColors.error, size: 22),
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text(
-                  'Zařízení je offline',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ),
-            ],
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Pro odeslání podnětu nebo nahlášení chyby aplikace je nutné mít aktivní internetové připojení.',
-                style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceContainerLow,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: AppColors.hairlineBorder),
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.info_outline, size: 18, color: AppColors.outline),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Zkontrolujte připojení k Wi-Fi nebo mobilním datům a zkuste to znovu.',
-                        style: AppTypography.labelLaw(color: AppColors.outline),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(ctx).pop(),
-              child: const Text('Zavřít'),
-            ),
-            FilledButton.icon(
-              onPressed: () {
-                Navigator.of(ctx).pop();
-                _showBugReportDialog();
-              },
-              icon: const Icon(Icons.refresh, size: 16),
-              label: const Text('Zkusit znovu'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+    final diagnosticsPreview = await DiagnosticsCollector.collect(
+      appState: widget.appState,
+      sourceScreen: sourceScreen,
+      context: context,
+    );
+    if (!mounted) return;
 
     final titleController = TextEditingController();
     final descController = TextEditingController();
+    final emailController = TextEditingController();
     var category = 'Chyba v aplikaci';
     var includeDiagnostics = true;
+    var showDiagnosticsPreview = false;
     var isCheckingConnection = false;
     var isSubmitting = false;
-    var isOnline = true;
 
     showDialog(
       context: context,
@@ -698,18 +640,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         padding: const EdgeInsets.all(10),
                         margin: const EdgeInsets.only(bottom: 12),
                         decoration: BoxDecoration(
-                          color: AppColors.errorContainer,
+                          color: AppColors.surfaceContainerLow,
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: AppColors.error.withValues(alpha: 0.35)),
+                          border: Border.all(color: AppColors.warning.withValues(alpha: 0.45)),
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.wifi_off_rounded, color: AppColors.error, size: 20),
+                            Icon(Icons.cloud_off_rounded, color: AppColors.warning, size: 20),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                'Zařízení ztratilo připojení k internetu. Odeslání není možné.',
-                                style: AppTypography.bodySm(color: AppColors.onErrorContainer),
+                                'Zařízení je offline. Hlášení se uloží a odešle automaticky po obnovení připojení.',
+                                style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
                               ),
                             ),
                             IconButton(
@@ -743,11 +685,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     Text('Kategorie', style: AppTypography.labelLaw(color: AppColors.outline)),
                     const SizedBox(height: 4),
                     DropdownButtonFormField<String>(
-                      value: category,
+                      initialValue: category,
                       items: const [
                         DropdownMenuItem(value: 'Chyba v aplikaci', child: Text('Chyba v aplikaci')),
+                        DropdownMenuItem(value: 'Návrh na zlepšení', child: Text('Návrh na zlepšení')),
+                        DropdownMenuItem(value: 'Právní nesrovnalost', child: Text('Právní nesrovnalost')),
                         DropdownMenuItem(value: 'Nesprávný výpočet mzdy', child: Text('Nesprávný výpočet mzdy')),
-                        DropdownMenuItem(value: 'Návrh na vylepšení', child: Text('Návrh na vylepšení')),
                         DropdownMenuItem(value: 'Jiné', child: Text('Jiné')),
                       ],
                       onChanged: (val) => setDialogState(() => category = val!),
@@ -768,15 +711,84 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       maxLines: 3,
                       decoration: const InputDecoration(hintText: 'Popište podrobněji, co se stalo...'),
                     ),
+                    const SizedBox(height: 10),
+                    Text('E-mail pro odpověď (nepovinné)', style: AppTypography.labelLaw(color: AppColors.outline)),
+                    const SizedBox(height: 4),
+                    TextField(
+                      controller: emailController,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(hintText: 'nepovinné – odpověď uvidíte i v aplikaci'),
+                    ),
                     const SizedBox(height: 8),
                     CheckboxListTile(
                       value: includeDiagnostics,
                       onChanged: (val) => setDialogState(() => includeDiagnostics = val!),
-                      title: const Text('Připojit diagnostická data', style: TextStyle(fontSize: 13)),
-                      subtitle: const Text('Verze aplikace 1.0.0, typ zařízení', style: TextStyle(fontSize: 11)),
+                      title: const Text('Přiložit diagnostiku', style: TextStyle(fontSize: 13)),
+                      subtitle: const Text('Anonymní technické údaje (verze, zařízení, stav synchronizace)', style: TextStyle(fontSize: 11)),
                       contentPadding: EdgeInsets.zero,
                       controlAffinity: ListTileControlAffinity.leading,
                     ),
+                    if (includeDiagnostics) ...[
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => setDialogState(
+                          () => showDiagnosticsPreview = !showDiagnosticsPreview,
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                showDiagnosticsPreview
+                                    ? Icons.expand_less
+                                    : Icons.info_outline,
+                                size: 16,
+                                color: AppColors.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                showDiagnosticsPreview
+                                    ? 'Skrýt náhled diagnostiky'
+                                    : 'Co se odešle?',
+                                style: AppTypography.labelLaw(color: AppColors.primary),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      if (showDiagnosticsPreview)
+                        Container(
+                          width: double.infinity,
+                          margin: const EdgeInsets.only(top: 6),
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: AppColors.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppColors.hairlineBorder),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Odesílají se pouze anonymní technické údaje – nikdy obsah vašich smluv, zaměstnavatelé, mzdy, poznámky ani poloha:',
+                                style: AppTypography.labelLaw(color: AppColors.secondary),
+                              ),
+                              const SizedBox(height: 6),
+                              ...diagnosticsPreview.entries.map(
+                                (e) => Padding(
+                                  padding: const EdgeInsets.only(bottom: 2),
+                                  child: Text(
+                                    '• ${e.key}: ${e.value}',
+                                    style: AppTypography.bodySm(color: AppColors.onSurfaceVariant)
+                                        .copyWith(fontSize: 11),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                   ],
                 ),
               ),
@@ -793,12 +805,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
                       : const Icon(Icons.send, size: 16),
-                  label: const Text('Odeslat'),
-                  onPressed: (!isOnline || isSubmitting)
+                  label: Text(isOnline ? 'Odeslat' : 'Uložit k odeslání'),
+                  onPressed: isSubmitting
                       ? null
                       : () async {
                           final t = titleController.text.trim();
                           final d = descController.text.trim();
+                          final email = emailController.text.trim();
                           if (t.isEmpty) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text('Vyplňte prosím předmět hlášení.')),
@@ -807,35 +820,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           }
 
                           setDialogState(() => isSubmitting = true);
-                          final stillOnline = await NativeBridgeService.isInternetConnected();
-                          if (!stillOnline) {
-                            setDialogState(() {
-                              isOnline = false;
-                              isSubmitting = false;
-                            });
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  backgroundColor: AppColors.error,
-                                  behavior: SnackBarBehavior.floating,
-                                  content: const Row(
-                                    children: [
-                                      Icon(Icons.wifi_off, color: Colors.white, size: 18),
-                                      SizedBox(width: 8),
-                                      Expanded(
-                                        child: Text('Zařízení ztratilo připojení k internetu. Podnět nelze odeslat.'),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              );
-                            }
-                            return;
-                          }
+                          final reportId = FeedbackRemoteService.generateTicketId();
 
-                          if (!ctx.mounted) return;
-                          Navigator.of(ctx).pop();
-                          final reportId = 'POD-${(DateTime.now().millisecondsSinceEpoch % 100000).toString().padLeft(5, '0')}';
+                          final diagnosticsData = includeDiagnostics
+                              ? await DiagnosticsCollector.collect(
+                                  appState: widget.appState,
+                                  sourceScreen: sourceScreen,
+                                  context: context.mounted ? context : null,
+                                )
+                              : null;
 
                           final newTicket = FeedbackTicket(
                             id: reportId,
@@ -844,19 +837,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             description: d.isNotEmpty ? d : 'Bez doplňujícího popisu.',
                             createdAt: DateTime.now(),
                             status: TicketStatus.submitted,
+                            userEmail: email.isNotEmpty ? email : null,
                             includeDiagnostics: includeDiagnostics,
-                            messages: [
-                              TicketMessage(
-                                id: 'msg_${DateTime.now().millisecondsSinceEpoch}',
-                                sender: 'admin',
-                                senderName: 'Podpora Paragraf v kapse',
-                                text: 'Dobrý den, děkujeme za nahlášení. Váš podnět byl zaevidován pod číslem #$reportId a předán k prověření administrátorovi. O dalším postupu vás budeme informovat zde v historii podnětu.',
-                                timestamp: DateTime.now(),
-                              ),
-                            ],
+                            diagnosticsData: diagnosticsData,
                           );
 
-                          widget.appState.addFeedbackTicket(newTicket);
+                          final result = await widget.appState.addFeedbackTicket(newTicket);
+
+                          if (!ctx.mounted) return;
+                          Navigator.of(ctx).pop();
 
                           if (context.mounted) {
                             showDialog(
@@ -866,13 +855,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                                 title: Row(
                                   children: [
-                                    Icon(Icons.check_circle, color: AppColors.secondary),
+                                    Icon(
+                                      result.queuedOffline ? Icons.cloud_upload_outlined : Icons.check_circle,
+                                      color: result.queuedOffline ? AppColors.warning : AppColors.secondary,
+                                    ),
                                     const SizedBox(width: 8),
-                                    const Text('Podnět zaevidován'),
+                                    Expanded(
+                                      child: Text(
+                                        result.queuedOffline ? 'Uloženo do fronty' : 'Podnět zaevidován',
+                                      ),
+                                    ),
                                   ],
                                 ),
                                 content: Text(
-                                  'Děkujeme za váš podnět! Hlášení bylo uloženo s identifikačním kódem #$reportId. Můžete sledovat stav řešení a budoucí zprávy od administrátora v historii podnětů.',
+                                  result.queuedOffline
+                                      ? 'Hlášení #$reportId bylo uloženo offline a bude automaticky odesláno po obnovení připojení k internetu. Další zprávy můžete sledovat v historii podnětů.'
+                                      : 'Děkujeme za váš podnět! Hlášení bylo odesláno pod kódem #$reportId. Stav řešení a odpovědi podpory můžete sledovat v historii podnětů.',
                                   style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
                                 ),
                                 actions: [
@@ -1282,23 +1280,123 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              OutlinedButton.icon(
-                                onPressed: _showTestNotification,
-                                icon: const Icon(Icons.notifications_active, size: 16),
-                                label: const Text('Okamžitý test'),
-                              ),
-                              FilledButton.tonalIcon(
-                                onPressed: _scheduleClosedAppTestNotification,
-                                icon: const Icon(Icons.alarm, size: 16),
-                                label: const Text('Test při vypnuté aplikaci (za 10 s)'),
-                              ),
-                            ],
-                          ),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _showTestNotification,
+                                  icon: const Icon(Icons.notifications_active, size: 16),
+                                  label: const Text('Okamžitý test'),
+                                ),
+                                FilledButton.tonalIcon(
+                                  onPressed: _scheduleClosedAppTestNotification,
+                                  icon: const Icon(Icons.alarm, size: 16),
+                                  label: const Text('Test při vypnuté aplikaci (za 10 s)'),
+                                ),
+                              ],
+                            ),
+                            const Divider(height: 24),
+                            Text(
+                              'VZDÁLENÁ OZNÁMENÍ (AKTUALIZACE)',
+                              style: AppTypography.labelLaw(color: AppColors.outline),
+                            ),
+                            const SizedBox(height: 4),
+                            SwitchListTile(
+                              value: notif.lawUpdatesTopic,
+                              onChanged: (val) {
+                                widget.appState.setNotificationSettings(
+                                  notif.copyWith(lawUpdatesTopic: val),
+                                );
+                              },
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Novinky v právních vysvětlivkách', style: TextStyle(fontSize: 14)),
+                              subtitle: const Text('Odběr aktualizací zákoníku práce a videí', style: TextStyle(fontSize: 12)),
+                            ),
+                            SwitchListTile(
+                              value: notif.calculatorUpdatesTopic,
+                              onChanged: (val) {
+                                widget.appState.setNotificationSettings(
+                                  notif.copyWith(calculatorUpdatesTopic: val),
+                                );
+                              },
+                              contentPadding: EdgeInsets.zero,
+                              title: const Text('Změny sazeb mzdové kalkulačky', style: TextStyle(fontSize: 14)),
+                              subtitle: const Text('Odběr upozornění na nové limity DPP, DPČ a slevy', style: TextStyle(fontSize: 12)),
+                            ),
                         ],
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+
+                // SECTION 2B: Offline-first Sync Status
+                Text('AKTUALIZACE OBSAHU A SAZEB', style: AppTypography.labelLaw(color: AppColors.outline)),
+                const SizedBox(height: 8),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.cloud_sync_outlined, size: 20, color: AppColors.primary),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text('Offline databáze aplikace', style: AppTypography.headlineSm(color: AppColors.onSurface)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Vysvětlivky i daňové sazby se automaticky stahují při připojení a zůstávají dostupné 100 % offline.',
+                          style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '• Vysvětlivky zákoníku: verze ${widget.appState.lawExplanationsVersion} (${widget.appState.lawExplanations.length} položek)',
+                          style: AppTypography.bodySm(color: AppColors.onSurface),
+                        ),
+                        Text(
+                          '• Sazby kalkulačky: verze ${widget.appState.taxParametersVersion}',
+                          style: AppTypography.bodySm(color: AppColors.onSurface),
+                        ),
+                        Text(
+                          '• Poslední kontrola: ${widget.appState.lastSyncAt != null ? CzechDateFormatter.formatDateTime(widget.appState.lastSyncAt!) : 'Výchozí vestavěná data'}',
+                          style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: widget.appState.isSyncing
+                                ? null
+                                : () async {
+                                    final res = await widget.appState.syncWithRemote();
+                                    if (!context.mounted) return;
+                                    final msg = !res.syncedFromRemote
+                                        ? 'Zařízení je offline nebo není dostupné – používají se data z lokální paměti.'
+                                        : (res.lawExplanationsUpdated || res.taxParametersUpdated)
+                                            ? 'Aktualizace stažena a uložena pro offline použití.'
+                                            : 'Všechny vysvětlivky i sazby jsou aktuální.';
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text(msg)),
+                                    );
+                                  },
+                            icon: widget.appState.isSyncing
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.sync, size: 18),
+                            label: Text(widget.appState.isSyncing
+                                ? 'Kontroluji aktualizace...'
+                                : 'Zkontrolovat aktualizace nyní'),
+                          ),
+                        ),
                       ],
                     ),
                   ),
@@ -1377,45 +1475,66 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onTap: _showBugReportDialog,
                         ),
                         const Divider(height: 1),
-                        ListTile(
-                          contentPadding: EdgeInsets.zero,
-                          leading: Container(
-                            padding: const EdgeInsets.all(8),
-                            decoration: BoxDecoration(
-                              color: AppColors.secondaryContainer.withValues(alpha: 0.2),
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Icon(Icons.forum_outlined, color: AppColors.secondary, size: 22),
-                          ),
-                          title: Text('Historie podnětů a odpovědi', style: AppTypography.labelButton(color: AppColors.onSurface)),
-                          subtitle: Text(
-                            widget.appState.feedbackTickets.isEmpty
-                                ? 'Zatím nemáte žádné odeslané podněty.'
-                                : 'Evidováno ${widget.appState.feedbackTickets.length} ${widget.appState.feedbackTickets.length == 1 ? "podnět" : (widget.appState.feedbackTickets.length < 5 ? "podněty" : "podnětů")} (stav a zprávy podpory)',
-                            style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
-                          ),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (widget.appState.feedbackTickets.isNotEmpty)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AppColors.primary,
-                                    borderRadius: BorderRadius.circular(999),
-                                  ),
-                                  child: Text(
-                                    '${widget.appState.feedbackTickets.length}',
-                                    style: AppTypography.labelBadge(color: AppColors.onPrimary),
-                                  ),
+                        Builder(
+                          builder: (context) {
+                            final allTickets = widget.appState.feedbackTickets;
+                            final activeCount = allTickets
+                                .where((t) =>
+                                    t.status != TicketStatus.resolved &&
+                                    t.status != TicketStatus.closed)
+                                .length;
+                            final String subtitleText;
+                            if (allTickets.isEmpty) {
+                              subtitleText = 'Zatím nemáte žádné odeslané podněty.';
+                            } else if (activeCount == 0) {
+                              subtitleText = 'Všechny vaše podněty jsou vyřešeny (zobrazit historii).';
+                            } else if (activeCount == 1) {
+                              subtitleText = 'Evidován 1 aktivní podnět (stav a zprávy podpory)';
+                            } else if (activeCount < 5) {
+                              subtitleText = 'Evidovány $activeCount aktivní podněty (stav a zprávy podpory)';
+                            } else {
+                              subtitleText = 'Evidováno $activeCount aktivních podnětů (stav a zprávy podpory)';
+                            }
+
+                            return ListTile(
+                              contentPadding: EdgeInsets.zero,
+                              leading: Container(
+                                padding: const EdgeInsets.all(8),
+                                decoration: BoxDecoration(
+                                  color: AppColors.secondaryContainer.withValues(alpha: 0.2),
+                                  borderRadius: BorderRadius.circular(8),
                                 ),
-                              const SizedBox(width: 4),
-                              Icon(Icons.chevron_right, color: AppColors.outline),
-                            ],
-                          ),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              FeedbackHistoryScreen.route(widget.appState),
+                                child: Icon(Icons.forum_outlined, color: AppColors.secondary, size: 22),
+                              ),
+                              title: Text('Historie podnětů a odpovědi', style: AppTypography.labelButton(color: AppColors.onSurface)),
+                              subtitle: Text(
+                                subtitleText,
+                                style: AppTypography.bodySm(color: AppColors.onSurfaceVariant),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (activeCount > 0)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.primary,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: Text(
+                                        '$activeCount',
+                                        style: AppTypography.labelBadge(color: AppColors.onPrimary),
+                                      ),
+                                    ),
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.chevron_right, color: AppColors.outline),
+                                ],
+                              ),
+                              onTap: () {
+                                Navigator.of(context).push(
+                                  FeedbackHistoryScreen.route(widget.appState),
+                                );
+                              },
                             );
                           },
                         ),
